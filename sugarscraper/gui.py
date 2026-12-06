@@ -1972,7 +1972,7 @@ class App:
         if not code:
             return self._small_placeholder
         cached = self._thumb_cache.get(code)
-        if cached is not None:
+        if cached is not None and cached is not self._small_placeholder:
             return cached
         ready = self._thumb_pil.get(code)
         if ready is None:
@@ -1985,7 +1985,8 @@ class App:
     def _request_thumb(self, code: str) -> None:
         if not code or code in self._thumb_pending:
             return
-        if code in self._thumb_cache or code in self._thumb_pil:
+        ready = self._thumb_cache.get(code)
+        if (ready is not None and ready is not self._small_placeholder) or code in self._thumb_pil:
             return
         # A 556-row grid would otherwise spawn 556 threads at once; the rows
         # that are not visible get their thumbnails when they scroll in.
@@ -2790,38 +2791,45 @@ class App:
         self.progress_label.configure(text="")
 
     def _drain(self) -> None:
+        """Drain queued work; one bad event must not stop the pump."""
         try:
             while True:
                 kind, value = self.queue.get_nowait()
-                if kind == "log":
-                    self.log_line(str(value))
-                elif kind == "progress":
-                    self._show_progress(*value)
-                elif kind == "refresh":
-                    self.refresh()
-                elif kind == "update_checked":
-                    self._handle_update_check(value)
-                elif kind == "preview_ready":
-                    self._on_preview_ready(str(value))
-                elif kind == "preview_failed":
-                    self._on_preview_failed(str(value))
-                elif kind == "compacted":
-                    self._compacting = False
-                    if value:
-                        self.log_line(f"Compacted {int(value)} preview(s).")
-                    self.refresh()
-                elif kind == "thumb":
-                    self._apply_thumb(*value)
-                elif kind == "preview":
-                    self._apply_preview(*value)
-                elif kind == "done":
-                    self._set_busy(False)
-                elif kind == "quit":
-                    self.root.destroy()
-                    return
+                try:
+                    self._handle_event(kind, value)
+                except Exception:
+                    self.log_line(traceback.format_exc().rstrip())
         except queue.Empty:
             pass
-        self.root.after(100, self._drain)
+        finally:
+            self.root.after(100, self._drain)
+
+    def _handle_event(self, kind: str, value: Any) -> None:
+        if kind == "log":
+            self.log_line(str(value))
+        elif kind == "progress":
+            self._show_progress(*value)
+        elif kind == "refresh":
+            self.refresh()
+        elif kind == "update_checked":
+            self._handle_update_check(value)
+        elif kind == "preview_ready":
+            self._on_preview_ready(str(value))
+        elif kind == "preview_failed":
+            self._on_preview_failed(str(value))
+        elif kind == "compacted":
+            self._compacting = False
+            if value:
+                self.log_line(f"Compacted {int(value)} preview(s).")
+            self.refresh()
+        elif kind == "thumb":
+            self._apply_thumb(*value)
+        elif kind == "preview":
+            self._apply_preview(*value)
+        elif kind == "done":
+            self._set_busy(False)
+        elif kind == "quit":
+            self.root.destroy()
 
     # --------------------------------------------------------------- task runner
 
@@ -3288,6 +3296,13 @@ class App:
             thread.join()
 
         self.post_log(f"Previews ready: {stats['ok']}/{total}.")
+        for record in todo:
+            code = str(record.get("shortcode") or "")
+            self._thumb_cache.pop(code, None)
+            self._thumb_selected_cache.pop(code, None)
+            self._thumb_pil.pop(code, None)
+            self._preview_cache.pop(code, None)
+            self._preview_pil.pop(code, None)
         self.queue.put(("refresh", None))
 
     # ---------------------------------------------------------------- downloads

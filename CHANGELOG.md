@@ -1,12 +1,3 @@
-## Unreleased
-
-### Posts sweep follows the upstream rule
-
-- Stop-on-known stays the default for every sweep.
-- The first sweep with **Also collect posts** walks the whole grid once, so photo posts hidden behind known reels are found; a marker (`data/posts-backfill.json`) records that the backfill ran, and later sweeps stop early again.
-- The decision lives in `collect.plan_sweep()` and is now shared by the window and the CLI (previously the window always scrolled the whole grid).
-- `download --video|--audio|--images|--both` is one mutually exclusive group, so `--video --images` fails at the parser with a clear message.
-
 # Changelog
 
 All notable changes to this fork. The upstream project's own history (0.1.0 – 0.1.22) is
@@ -17,50 +8,31 @@ Versions follow `0.MINOR.PATCH`; the Windows installer's `FileVersion` mirrors t
 ## 0.2.14
 
 - **The interface no longer freezes while it paints.** Row thumbnails and the side preview
-  are decoded on worker threads (48 at a time, viewport rows first), so rendering 556 rows
-  with real covers returns in about 59 ms instead of blocking for about 1.07 s.
-- The search box coalesces keystrokes for 120 ms, so typing five characters rebuilds the
-  list once instead of five times.
-- Refreshing keeps the cover caches; only a newly fetched cover invalidates its own entry.
-- A batch of downloads shares one automation browser (about 2.4 s saved per extra post) and
-  carousel slides are fetched five at a time; the page reader polls for the media JSON
-  instead of sleeping a fixed four seconds.
-- **Recent** is its own sidebar section (last three handles as chips, **Manage recent…** for
-  the full list, stored in `~/.sugar-scraper/data/searches.json`).
-- The README and the Chinese README were rewritten around the current feature set.
-- **Recent** no longer shares the ACCOUNT row with **Load**. It is its own
-  sidebar section: the last three accounts show as one-click chips, with
-  **Manage recent…** opening the full list (Use / ✕ / Clear all). Chips are
-  redrawn after every load, remove and clear, and the account you are on is left
-  out of the chips so the section stays short.
-
-- Carousel slides are fetched concurrently (five connections) and written in
-  page order, so a three-slide post spends 0.1–0.2 s on the network instead of
-  0.24–0.36 s, and longer carousels improve more.
-- A whole batch of downloads now shares one automation browser. Launching it
-  costs ~2.4 s, which used to be paid per post; the browser is also fail-soft,
-  so a missing Playwright install still falls back per item.
-- The post page is no longer given a fixed four-second nap: the reader polls
-  for the media JSON and returns as soon as it exists.
-- **Recent** (next to Load) lists the accounts this app has loaded or synced,
-  most recent first, each with **Use** and **✕**. The list lives in
-  `~/.sugar-scraper/data/searches.json` and never scans download folders; the
-  window can clear one row or all of them.
-
-
-- The archive keeps posts as posts: `store` writes `/p/<code>/` and stores
-  `kind` instead of flattening every link into `/reel/`. Without this, a
-  photo post reloaded from disk came back as a reel.
-- The shared feed does the same on both sides — `remote.sanitize_records()`
-  keeps `kind`, and the worker's `sanitizeRecords()` no longer rewrites a
-  post's URL into a reel's.
-- A `--posts` run now stops at the first known item like every other run,
-  except the very first time on an account: that one sweep is unrestricted so
-  older posts are found, and a marker in `~/.sugar-scraper/data/posts-backfill.json`
-  makes sure it only happens once.
-- Cookies are only attached to Instagram-owned hosts (`instagram.com`,
-  `cdninstagram.com`, `fbcdn.net`), so a media URL taken from page JSON can
-  never carry the session somewhere else.
+  decode on worker threads (48 at a time, viewport rows first), so 556 rows with real covers
+  return in about 59 ms instead of blocking for about 1.07 s. The search box coalesces
+  keystrokes for 120 ms, so typing five characters rebuilds the list once.
+- **Covers that never appeared are fixed.** A cached "no cover yet" placeholder no longer
+  blocks a later decode, the bulk cover fetch drops those placeholders before it refreshes,
+  and the queue pump survives a failing event instead of going quiet for the rest of the
+  session.
+- **Downloads are faster.** A batch shares one automation browser (about 2.4 s saved per
+  extra post), carousel slides are fetched five at a time, and the post page polls for its
+  media JSON instead of sleeping a fixed four seconds.
+- **Recent is its own sidebar section.** The last three handles show as one-click chips and
+  **Manage recent…** opens the full list (Use / ✕ / Clear all), stored in
+  `~/.sugar-scraper/data/searches.json`. The account you are on is left out of the chips.
+- **Posts stay posts.** `store` writes `/p/<code>/` and keeps `kind`; `remote.sanitize_records()`
+  and the worker's `sanitizeRecords()` do the same, so a photo post reloaded from disk or the
+  shared feed no longer comes back as a reel.
+- **The posts sweep follows the upstream rule.** Stop-on-known stays the default; the first
+  sweep with *Also collect posts* walks the whole grid once (`data/posts-backfill.json`
+  records it) so photo posts behind known reels are found, and later sweeps stop early
+  again. `collect.plan_sweep()` is shared by the window and the CLI.
+- `download --video|--audio|--images|--both` is one mutually exclusive group, so
+  `--video --images` fails at the parser.
+- Cookies are only attached to Instagram-owned hosts (`instagram.com`, `cdninstagram.com`,
+  `fbcdn.net`).
+- README and `README.zh-CN.md` rewritten around the current feature set.
 
 ## 0.2.13
 
