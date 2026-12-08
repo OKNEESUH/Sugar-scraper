@@ -4037,6 +4037,11 @@ def main() -> None:
         try:
             import ctypes
 
+            # Own taskbar identity: without it Windows draws the python.exe
+            # icon on the taskbar button instead of the window icon.
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "SugarScraper.Desktop.1"
+            )
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
