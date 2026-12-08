@@ -46,6 +46,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "{app}\downloads"; Flags: uninsneveruninstall
 
 [InstallDelete]
+; A new version may no longer ship every module the old one had.
+Type: filesandordirs; Name: "{app}\app\sugarscraper"
 Type: files; Name: "{autoprograms}\sugarScraper.lnk"
 Type: files; Name: "{autoprograms}\Uninstall sugarScraper.lnk"
 Type: files; Name: "{autoprograms}\sugarScraper update diagnostics.lnk"

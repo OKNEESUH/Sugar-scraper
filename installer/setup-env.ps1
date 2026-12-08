@@ -10,26 +10,54 @@ $logPath = Join-Path $AppDir "setup.log"
 try { Start-Transcript -Path $logPath -Force | Out-Null } catch { }
 
 function Find-ExistingPython {
+    # Any Python 3.10+ the machine already has is good enough: creating the venv
+    # from it avoids a ~30 MB download and a silent install that the Windows
+    # installer may skip.
+    $versions = @("3.12", "3.13", "3.11", "3.10")
     $candidates = New-Object System.Collections.Generic.List[string]
-    try {
-        $fromLauncher = (& py -3.12 -c "import sys; print(sys.executable)" 2>$null | Out-String).Trim()
-        if ($fromLauncher) { $candidates.Add($fromLauncher) }
-    } catch { }
-    foreach ($key in @(
-        "HKCU:\Software\Python\PythonCore\3.12\InstallPath",
-        "HKLM:\Software\Python\PythonCore\3.12\InstallPath",
-        "HKLM:\Software\WOW6432Node\Python\PythonCore\3.12\InstallPath"
-    )) {
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+
+    foreach ($version in $versions) {
         try {
-            if (Test-Path $key) {
-                $installPath = (Get-ItemProperty -Path $key -Name "(default)" -ErrorAction Stop)."(default)"
-                if ($installPath) { $candidates.Add((Join-Path $installPath "python.exe")) }
-            }
+            $output = (& py -$version -c "import sys; print(sys.executable)" 2>$null | Out-String).Trim()
+            if ($output) { $candidates.Add($output) }
         } catch { }
     }
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+
+    foreach ($version in $versions) {
+        foreach ($key in @(
+            "HKCU:\Software\Python\PythonCore\$version\InstallPath",
+            "HKLM:\Software\Python\PythonCore\$version\InstallPath",
+            "HKLM:\Software\WOW6432Node\Python\PythonCore\$version\InstallPath"
+        )) {
+            try {
+                if (Test-Path $key) {
+                    $installPath = (Get-ItemProperty -Path $key -Name "(default)" -ErrorAction SilentlyContinue)."(default)"
+                    if ($installPath) { $candidates.Add((Join-Path $installPath "python.exe")) }
+                }
+            } catch { }
+        }
     }
+
+    foreach ($candidate in $candidates) {
+        # Microsoft Store aliases under WindowsApps are stubs, not runtimes.
+        if (-not $candidate -or $candidate -match "WindowsApps") { continue }
+        if (-not (Test-Path $candidate)) { continue }
+        $ok = $false
+        try {
+            $out = (& $candidate -c "import sys, tkinter; print(sys.version_info[0] * 100 + sys.version_info[1])" 2>$null | Out-String).Trim()
+            $number = 0
+            if ($LASTEXITCODE -eq 0 -and [int]::TryParse($out, [ref]$number) -and $number -ge 310) { $ok = $true }
+        } catch { }
+        if ($ok) {
+            $ErrorActionPreference = $previous
+            return $candidate
+        }
+    }
+
+    $ErrorActionPreference = $previous
     return $null
 }
 
@@ -55,24 +83,41 @@ try {
         }
     }
     $runtimeReady = $false
-    if ((Test-Path $python) -and (Test-Path $venvPython)) {
-        if ($installedRuntime -eq $pythonVersion) {
-            $runtimeReady = $true
-        } else {
-            try {
-                $detectedRuntime = (& $python -c "import sys; print('{0}.{1}.{2}'.format(*sys.version_info[:3]))" | Out-String).Trim()
-                if ($LASTEXITCODE -eq 0 -and $detectedRuntime -eq $pythonVersion) {
-                    $runtimeReady = $true
-                    $pythonVersion | Set-Content -Path $runtimeMarker -Encoding ASCII
+    if (Test-Path $venvPython) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $probe = & $venvPython -c "import sys, tkinter; print('{0}.{1}.{2}'.format(*sys.version_info[:3]))" 2>$null | Out-String
+            if ($LASTEXITCODE -eq 0 -and $probe.Trim()) {
+                $runtimeReady = $true
+                if (-not $installedRuntime) {
+                    $probe.Trim() | Set-Content -Path $runtimeMarker -Encoding ASCII
                 }
-            } catch {
-                $runtimeReady = $false
             }
+        } catch {
+            $runtimeReady = $false
         }
+        $ErrorActionPreference = $previous
+    }
+
+    $reusablePython = $null
+    if (-not $runtimeReady) {
+        $reusablePython = Find-ExistingPython
     }
 
     if ($runtimeReady) {
-        Write-Host "Keeping the existing Python $pythonVersion runtime."
+        Write-Host "Keeping the existing Python runtime."
+    } elseif ($reusablePython) {
+        Write-Host "Using the Python already on this machine: $reusablePython"
+        foreach ($path in @($venv, $pythonDir, $cacheDir)) {
+            if (Test-Path $path) { Remove-Item -Recurse -Force $path }
+        }
+        & $reusablePython -m venv $venv
+        if ($LASTEXITCODE -ne 0) { throw "venv creation failed with exit code $LASTEXITCODE" }
+        & $venvPython -m pip install --upgrade pip
+        if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed with exit code $LASTEXITCODE" }
+        $detected = (& $venvPython -c "import sys; print('{0}.{1}.{2}'.format(*sys.version_info[:3]))" | Out-String).Trim()
+        $detected | Set-Content -Path $runtimeMarker -Encoding ASCII
     } else {
         Write-Host "Preparing a fresh Python $pythonVersion runtime."
         foreach ($path in @($venv, $pythonDir, $cacheDir)) {
@@ -133,9 +178,34 @@ try {
         throw "Python virtual environment is missing at $venv"
     }
 
+    # Two passes: the first resolves the dependencies, the second guarantees that
+    # this version's own files replace whatever the previous version left behind.
     & $venvPython -m pip install --upgrade $appSource
     if ($LASTEXITCODE -ne 0) {
         throw "pip install failed with exit code $LASTEXITCODE; reconnect to the internet and run the installer again."
+    }
+    & $venvPython -m pip install --force-reinstall --no-deps $appSource
+    if ($LASTEXITCODE -ne 0) {
+        throw "pip install failed with exit code $LASTEXITCODE; reconnect to the internet and run the installer again."
+    }
+    & $venvPython -c "import playwright, yt_dlp, imageio_ffmpeg, PIL"
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Python packages did not install correctly; reconnect to the internet and run the installer again."
+    }
+
+    # Installing a new version in place leaves modules that the old version had
+    # but this one no longer ships; drop anything the app package does not have.
+    $installedPackage = Join-Path $venv "Lib\site-packages\sugarscraper"
+    $sourcePackage = Join-Path $appSource "sugarscraper"
+    if ((Test-Path $installedPackage) -and (Test-Path $sourcePackage)) {
+        Get-ChildItem $installedPackage -File -Filter *.py | ForEach-Object {
+            if (-not (Test-Path (Join-Path $sourcePackage $_.Name))) {
+                Write-Host "Removing stale module $($_.Name)"
+                Remove-Item $_.FullName -Force
+            }
+        }
+        Get-ChildItem $installedPackage -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     & $venvPython -c "import tkinter"

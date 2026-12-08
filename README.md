@@ -126,8 +126,6 @@ Every save is recorded in `~/.sugar-scraper/data/history.json` (shortcode, kind,
 
 ### Recent accounts
 
-![Recent accounts](docs/recent.png)
-
 Handles you load are remembered in `~/.sugar-scraper/data/searches.json` (max 30, newest first). The sidebar shows the last three as chips; **Manage recent…** lists all of them with *Use* and *✕*, plus *Clear all*. Nothing is read from your downloads folder.
 
 ---

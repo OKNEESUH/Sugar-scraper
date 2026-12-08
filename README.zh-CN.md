@@ -126,8 +126,6 @@ sugar-gui        # 或 sugar --help
 
 ### Recent 账号
 
-![Recent 账号](docs/recent.png)
-
 载入过的账号记在 `~/.sugar-scraper/data/searches.json`（最多 30 个，最新在前）。侧栏显示最近三个 chip，**Manage recent…** 里可以 *Use* / *✕* / *Clear all*。完全不读你的下载文件夹。
 
 ---
